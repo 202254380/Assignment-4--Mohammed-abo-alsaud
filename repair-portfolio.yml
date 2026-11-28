@@ -1,4 +1,4 @@
-name: Repair portfolio folders
+name: .github/workflows/repair-portfolio.yml
 
 "on":
   push:
