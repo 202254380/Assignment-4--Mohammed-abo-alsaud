@@ -1,0 +1,144 @@
+name: Repair portfolio folders
+
+"on":
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/repair-portfolio.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency:
+  group: portfolio-folder-repair
+  cancel-in-progress: false
+
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the current project
+        uses: actions/checkout@v7.0.1
+
+      - name: Restore original folders and README links
+        shell: bash
+        run: |
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          import os
+          import re
+
+          moves = {
+              "styles.css": "css/styles.css",
+              "core.js": "js/core.js",
+              "script.js": "js/script.js",
+              "favicon.svg": "assets/images/favicon.svg",
+              "gym-project.svg": "assets/images/gym-project.svg",
+              "portfolio-project.svg": "assets/images/portfolio-project.svg",
+              "profile.jpg": "assets/images/profile.jpg",
+              "todo-project.svg": "assets/images/todo-project.svg",
+              "ai-usage-report.md": "docs/ai-usage-report.md",
+              "changelog.md": "docs/changelog.md",
+              "rubric-map.md": "docs/rubric-map.md",
+              "student-review-guide.md": "docs/student-review-guide.md",
+              "submission-checklist.md": "docs/submission-checklist.md",
+              "technical-documentation.md": "docs/technical-documentation.md",
+              "testing-report.md": "docs/testing-report.md",
+              "browser-tests.html": "tests/browser-tests.html",
+              "browser-tests.js": "tests/browser-tests.js",
+              "core.test.cjs": "tests/core.test.cjs",
+              "responsive-preview.html": "tests/responsive-preview.html",
+              "build-site.py": "tools/build-site.py",
+              "verify-submission.py": "tools/verify-submission.py",
+              "demo-video.mp4": "presentation/demo-video.mp4",
+              "recording-guide.md": "presentation/recording-guide.md",
+              "script.md": "presentation/script.md",
+              "slides-source.json": "presentation/slides-source.json",
+              "slides.pdf": "presentation/slides.pdf",
+              "download": ".gitignore",
+              "download (1)": ".nojekyll"
+          }
+          root = Path.cwd()
+
+          # Check every conflict before moving anything. Existing differing copies are preserved.
+          for old_name, new_name in moves.items():
+              old, new = root / old_name, root / new_name
+              if old.is_file() and new.exists() and old.read_bytes() != new.read_bytes():
+                  raise SystemExit(f"Both {old_name} and {new_name} exist with different contents. No files were moved.")
+
+          for old_name, new_name in moves.items():
+              old, new = root / old_name, root / new_name
+              if not old.is_file():
+                  continue
+              new.parent.mkdir(parents=True, exist_ok=True)
+              if new.exists():
+                  old.unlink()  # Only identical duplicate copies reach this branch.
+              else:
+                  old.rename(new)
+
+          (root / ".nojekyll").touch(exist_ok=True)
+          repository = os.environ.get("GITHUB_REPOSITORY", "202254380/Assignment-4--Mohammed-abo-alsaud")
+          owner, name = repository.split("/", 1)
+          site_url = f"https://{owner.lower()}.github.io/{name}/"
+          links = (
+              f"**Live website:** [Open my portfolio]({site_url})  \n"
+              f"**Repository:** [View source](https://github.com/{repository})  \n"
+              f"**GitHub account:** [{owner}](https://github.com/{owner})\n\n"
+          )
+          readme = root / "README.md"
+          text = readme.read_text(encoding="utf-8")
+          start = text.find("**Deployment status:**")
+          end = text.find("## Run locally", start)
+          if start >= 0 and end > start:
+              text = text[:start] + links + text[end:]
+          elif "**Live website:**" not in text:
+              heading_end = text.find("\n") + 1
+              text = text[:heading_end] + "\n" + links + text[heading_end:]
+          else:
+              text = re.sub(r"^\*\*Live website:\*\*.*$", links.splitlines()[0], text, flags=re.MULTILINE)
+          readme.write_text(text, encoding="utf-8")
+
+          report = root / "docs/ai-usage-report.md"
+          marker = "## Repository folder repair"
+          text = report.read_text(encoding="utf-8")
+          if marker not in text:
+              text += "\n\n" + marker + "\n\n"
+              text += (
+                  "ChatGPT assisted with a further repair in conversation C04 after the GitHub upload flattened the project folders. "
+                  "The repair restores CSS, JavaScript, image, documentation, test, tool and presentation paths, recovers the renamed .gitignore/.nojekyll files, "
+                  "and adds the actual GitHub Pages address to README. Existing application and style file contents are preserved. "
+                  "The student reported personal color and font changes. This repair does not claim additional student understanding, a narrated video or complete conversation exports. "
+                  "The GitHub Actions repair workflow runs the real logic suite and asset audit before committing the file moves and explicitly requesting a Pages rebuild.\n"
+              )
+              report.write_text(text, encoding="utf-8")
+          print("Folder layout and README repaired. Current CSS, JavaScript, images and presentation bytes preserved.")
+          PYCODE
+
+      - name: Check application logic and all required file paths
+        run: |
+          node --test tests/core.test.cjs
+          python3 tools/verify-submission.py
+
+      - name: Save the repaired folder structure
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "Restore portfolio folders and correct README website link"
+            git push origin HEAD:main
+          fi
+
+      - name: Request the GitHub Pages rebuild
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          if gh api "repos/${{ github.repository }}/pages" --silent >/dev/null 2>&1; then
+            gh api --method POST "repos/${{ github.repository }}/pages/builds" --silent
+          else
+            echo "::notice::Files repaired. Enable GitHub Pages in Settings > Pages using main and /(root), then Save."
+          fi
